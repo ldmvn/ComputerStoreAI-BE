@@ -30,6 +30,12 @@ const marker = `e2e-${randomUUID().slice(0, 8)}`;
 
 let failures = 0;
 const results = [];
+// Bấm "Đặt hàng" rồi xác nhận trong hộp "Xác nhận đặt hàng".
+async function placeOrder(page) {
+  await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+  await page.getByRole('button', { name: /Xác nhận đặt hàng ·/ }).click({ timeout: 8000 });
+}
+
 function check(label, pass, detail = '') {
   results.push({ label, pass, detail });
   console.log(`  ${pass ? 'PASS' : 'FAIL'} — ${label}${detail ? `\n        ${detail}` : ''}`);
@@ -141,7 +147,7 @@ try {
     await bankButton.first().click();
     await shot(page, '03-bank-transfer-selected');
 
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForTimeout(2000);
 
     const popup = page.locator('[role="dialog"][aria-label="Thanh toán chuyển khoản VietQR"]');
@@ -191,18 +197,15 @@ try {
       const download = await downloadPromise;
       check('Clicking "Tải mã QR" triggers a real file download', !!download, download ? await download.suggestedFilename() : 'no download event fired');
 
-      const reportButton = popup.getByRole('button', { name: /Tôi đã chuyển khoản/ });
-      const canReport = await reportButton.isVisible().catch(() => false);
-      check('"Tôi đã chuyển khoản" button is visible while status is PENDING', canReport);
-      if (canReport) {
-        await reportButton.click();
+      const checkButton = popup.getByRole('button', { name: /Kiểm tra thanh toán/ });
+      const canCheck = await checkButton.isVisible().catch(() => false);
+      check('"Kiểm tra thanh toán" button is visible while the payment is unpaid', canCheck);
+      if (canCheck) {
+        await checkButton.click();
         await page.waitForTimeout(1200);
-        await shot(page, '05-vietqr-reported');
+        await shot(page, '05-vietqr-checked');
         const freshPayment = await prisma.payment.findUnique({ where: { orderId: mainOrderId } });
-        check('Clicking "Tôi đã chuyển khoản" sets status to AWAITING_VERIFICATION in the real DB', freshPayment.status === 'AWAITING_VERIFICATION', `status=${freshPayment.status}`);
-        check('Status is explicitly NOT PAID after only a customer self-report', freshPayment.status !== 'PAID');
-        const popupTextAfter = await popup.innerText();
-        check('Popup UI reflects "đang chờ đối soát" after reporting', /chờ đối soát/.test(popupTextAfter));
+        check('A manual check without a real transfer never marks the payment PAID', freshPayment.status !== 'PAID', `status=${freshPayment.status}`);
       }
 
       await page.keyboard.press('Escape').catch(() => {});
@@ -219,11 +222,11 @@ try {
       const p2 = await ctx2.newPage();
       await p2.goto(`${FRONTEND}/customer/profile/orders/${mainOrderId}`, { waitUntil: 'networkidle' });
       await shot(p2, '06-order-detail-desktop');
-      check('Customer Order Detail shows the payment status badge (Đang chờ đối soát)', await p2.getByText('Đang chờ đối soát').first().isVisible().catch(() => false));
+      check('Customer Order Detail shows the unpaid payment status badge (Chờ thanh toán)', await p2.getByText('Chờ thanh toán').first().isVisible().catch(() => false));
 
-      const reopenButton = p2.getByRole('button', { name: /Xem lại mã QR/ });
+      const reopenButton = p2.getByRole('button', { name: /Xem mã QR chuyển khoản/ });
       const reopenVisible = await reopenButton.isVisible().catch(() => false);
-      check('"Xem lại mã QR" button is visible for an unpaid BANK_TRANSFER order', reopenVisible);
+      check('"Xem mã QR chuyển khoản" button is visible for an unpaid BANK_TRANSFER order', reopenVisible);
       if (reopenVisible) {
         await reopenButton.click();
         await p2.waitForTimeout(800);
@@ -262,7 +265,7 @@ try {
         // paymentApprovalGuard.integration.mjs for full coverage of both paths.
         const confirmButton = row.getByRole('button', { name: 'Xác nhận tiền & duyệt' });
         const confirmVisible = await confirmButton.isVisible().catch(() => false);
-        check('"Xác nhận tiền & duyệt" merged button is visible in the Thao tác column for an AWAITING_VERIFICATION payment on a PENDING order', confirmVisible);
+        check('"Xác nhận tiền & duyệt" merged button is visible in the Thao tác column for an unpaid VietQR payment on a PENDING order', confirmVisible);
         if (confirmVisible) {
           await confirmButton.click();
           await p3.waitForTimeout(400);
@@ -295,7 +298,7 @@ try {
       const p4 = await ctx4.newPage();
       await p4.goto(`${FRONTEND}/customer/profile/orders/${mainOrderId}`, { waitUntil: 'networkidle' });
       check('Customer Order Detail reflects PAID after a fresh load (no manual refresh trick)', await p4.getByText('Đã thanh toán').first().isVisible().catch(() => false));
-      check('"Xem lại mã QR" is hidden once the order is PAID', !(await p4.getByRole('button', { name: /Xem lại mã QR/ }).isVisible().catch(() => false)));
+      check('"Xem mã QR chuyển khoản" is hidden once the order is PAID', !(await p4.getByRole('button', { name: /Xem mã QR chuyển khoản/ }).isVisible().catch(() => false)));
       await shot(p4, '12-customer-order-detail-paid');
       await ctx4.close();
     }
@@ -316,7 +319,7 @@ try {
     await seedAndGoToCheckout(page, product);
     await page.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await page.locator('button').filter({ hasText: 'Thanh toán khi nhận hàng' }).first().click();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForTimeout(1500);
     const popupShown = await page.locator('[role="dialog"][aria-label="Thanh toán chuyển khoản VietQR"]').isVisible().catch(() => false);
     check('COD checkout does NOT show the VietQR popup', !popupShown);
@@ -343,7 +346,7 @@ try {
     await seedAndGoToCheckout(setupPage, product);
     await setupPage.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await setupPage.locator('button').filter({ hasText: 'Chuyển khoản ngân hàng' }).first().click();
-    await setupPage.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(setupPage);
     await setupPage.waitForTimeout(1500);
     const respOrder = await findOrderCreatedAfter(customerId, 'BANK_TRANSFER', t0);
     await setupCtx.close();
@@ -381,7 +384,7 @@ try {
     await seedAndGoToCheckout(page, product);
     await page.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await page.locator('button').filter({ hasText: 'Chuyển khoản ngân hàng' }).first().click();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForTimeout(1500);
     const popup = page.locator('[role="dialog"][aria-label="Thanh toán chuyển khoản VietQR"]');
     const visible = await popup.isVisible().catch(() => false);
@@ -429,7 +432,7 @@ try {
     await seedAndGoToCheckout(page, product);
     await page.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await page.locator('button').filter({ hasText: 'Chuyển khoản ngân hàng' }).first().click();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForTimeout(1500);
 
     const popup = page.locator('[role="dialog"][aria-label="Thanh toán chuyển khoản VietQR"]');
@@ -482,13 +485,10 @@ try {
     // is that it does not move further while the popup is open and its body scrolls.
     check(`[fixed-header ${width}x${height}] Background page did not scroll while the popup was open`, pageScrollBefore === pageScrollAfter, `before=${pageScrollBefore} after=${pageScrollAfter}`);
 
-    const reportBtn = popup.getByRole('button', { name: /Tôi đã chuyển khoản/ });
-    const laterBtn = popup.getByRole('button', { name: /Thanh toán sau/ });
-    const reportVisible = await reportBtn.isVisible().catch(() => false);
-    const laterVisible = await laterBtn.isVisible().catch(() => false);
-    check(`[fixed-header ${width}x${height}] "Tôi đã chuyển khoản" stays visible at scroll-bottom`, reportVisible);
-    check(`[fixed-header ${width}x${height}] "Thanh toán sau" stays visible at scroll-bottom`, laterVisible);
-    if (reportVisible) check(`[fixed-header ${width}x${height}] "Tôi đã chuyển khoản" is clickable (not covered by any overlay) at scroll-bottom`, await reportBtn.isEnabled().catch(() => false));
+    const checkBtn = popup.getByRole('button', { name: /Kiểm tra thanh toán/ });
+    const checkVisible = await checkBtn.isVisible().catch(() => false);
+    check(`[fixed-header ${width}x${height}] "Kiểm tra thanh toán" stays available at scroll-bottom`, checkVisible);
+    if (checkVisible) check(`[fixed-header ${width}x${height}] "Kiểm tra thanh toán" is enabled`, await checkBtn.isEnabled().catch(() => false));
 
     await shot(page, `16-fixedheader-${width}x${height}-after-scroll`);
 
@@ -514,7 +514,7 @@ try {
     await seedAndGoToCheckout(page, product);
     await page.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await page.locator('button').filter({ hasText: 'Chuyển khoản ngân hàng' }).first().click();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForTimeout(1500);
     const popup = page.locator('[role="dialog"][aria-label="Thanh toán chuyển khoản VietQR"]');
     const popupUp = await popup.isVisible().catch(() => false);

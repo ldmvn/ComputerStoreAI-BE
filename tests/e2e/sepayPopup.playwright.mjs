@@ -63,7 +63,7 @@ async function run() {
   await page.goto(`${FRONTEND}/customer/profile/orders/${orderId}`, { waitUntil: 'networkidle', timeout: 30000 });
 
   // Open the VietQR popup.
-  const openBtn = page.getByRole('button', { name: /Xem lại mã QR/i });
+  const openBtn = page.getByRole('button', { name: /Xem mã QR chuyển khoản/i });
   await openBtn.waitFor({ timeout: 10000 });
   await openBtn.click();
   await page.locator('[data-testid="vietqr-popup-header"]').waitFor({ timeout: 8000 });

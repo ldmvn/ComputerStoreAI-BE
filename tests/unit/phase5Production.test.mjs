@@ -4,12 +4,13 @@ import assert from 'node:assert/strict';
 // Phase 5: Production verification tests — mock/integration only, no Gemini API calls.
 // Verifies the full pipeline: routing → retrieval → context building → response formatting.
 
-const { classifyQuery } = await import('../../src/ai/rag/routing/queryRouter.js');
+const { detectIntent } = await import('../../src/ai/rag/routing/queryRouter.js');
 const { rewriteQuery } = await import('../../src/ai/rag/routing/conversationContext.js');
 const { buildContext, contextBudget, estimateTokens } = await import('../../src/ai/rag/context/contextBuilder.js');
 const { BM25Index } = await import('../../src/ai/rag/retrieval/bm25.js');
 const { HybridRetriever } = await import('../../src/ai/rag/retrieval/hybridRetriever.js');
 const { readFile } = await import('node:fs/promises');
+const { existsSync } = await import('node:fs');
 const { fileURLToPath } = await import('node:url');
 
 const corpusPath = fileURLToPath(new URL('../fixtures/rag-phase3-corpus.json', import.meta.url));
@@ -70,12 +71,10 @@ describe('Phase 5: Product Search & Comparison', () => {
 describe('Phase 5: Policy & Store Information', () => {
   it('retrieves warranty policy', async () => {
     await setup();
-    const routing = classifyQuery('Chính sách bảo hành của cửa hàng');
-    assert.ok(['rag_only', 'rag_and_fc'].includes(routing.route));
-    const results = await retriever.retrieve({
-      query: 'Chính sách bảo hành của cửa hàng', topK: 5,
-      filter: routing.features.policy && !routing.features.model ? { sourceType: 'policy_page' } : undefined,
-    });
+    const intent = detectIntent('Chính sách bảo hành của cửa hàng');
+    assert.equal(intent.needsRag, true);
+    assert.equal(intent.complexity, 'policy');
+    const results = await retriever.retrieve({ query: 'Chính sách bảo hành của cửa hàng', topK: 5, filter: { sourceType: 'policy_page' } });
     assert.ok(results.length > 0);
     const hasWarranty = results.some(r => r.content?.toLowerCase().includes('bảo hành') || r.metadata?.title?.toLowerCase().includes('bảo hành'));
     assert.ok(hasWarranty, 'Should retrieve warranty-related content');
@@ -127,30 +126,12 @@ describe('Phase 5: Multi-turn Context & Pronoun Resolution', () => {
 });
 
 describe('Phase 5: Query Routing', () => {
-  it('routes greeting to none', () => {
-    const r = classifyQuery('Xin chào');
-    assert.equal(r.route, 'none');
-  });
-
-  it('routes product query to rag_only', () => {
-    const r = classifyQuery('Thông số RTX 4060');
-    assert.equal(r.route, 'rag_only');
-  });
-
-  it('routes price query to fc_only (live product lookup)', () => {
-    const r = classifyQuery('RTX 4060 giá bao nhiêu?');
-    assert.equal(r.route, 'fc_only');
-  });
-
-  it('routes off-topic to none', () => {
-    const r = classifyQuery('Thời tiết hôm nay ở Hà Nội có mưa không?');
-    assert.equal(r.route, 'none');
-  });
-
-  it('routes order query to fc_only', () => {
-    const r = classifyQuery('Xem đơn hàng của tôi');
-    assert.equal(r.route, 'fc_only');
-  });
+  const expectIntent = (q, reason) => assert.equal(detectIntent(q).reason, reason);
+  it('leaves a greeting to the model without retrieval', () => expectIntent('Xin chào', 'ai'));
+  it('retrieves documents for a product specification query', () => expectIntent('Thông số RTX 4060', 'needs_rag'));
+  it('answers a price query from the live catalog', () => expectIntent('RTX 4060 giá bao nhiêu?', 'local_price'));
+  it('leaves an off-topic query to the model without retrieval', () => expectIntent('Thời tiết hôm nay ở Hà Nội có mưa không?', 'ai'));
+  it('answers an order query locally', () => expectIntent('Xem đơn hàng của tôi', 'local_order'));
 });
 
 describe('Phase 5: Context Building & Citations', () => {
@@ -180,8 +161,7 @@ describe('Phase 5: Context Building & Citations', () => {
 
 describe('Phase 5: Error Handling & Edge Cases', () => {
   it('handles empty query gracefully', () => {
-    const r = classifyQuery('');
-    assert.ok(r.route, 'Should still return a route');
+    assert.equal(detectIntent('').reason, 'empty');
   });
 
   it('handles missing product query', async () => {
@@ -198,8 +178,11 @@ describe('Phase 5: Error Handling & Edge Cases', () => {
   });
 });
 
-describe('Phase 5: Data Integrity', () => {
-  const reportsBase = fileURLToPath(new URL('../../reports', import.meta.url));
+// Các báo cáo đo (reports/) không được commit; chưa chạy benchmark trên máy này thì bỏ qua.
+const reportsBase = fileURLToPath(new URL('../../reports', import.meta.url));
+const hasReports = ['phase3/benchmark.json', 'phase4/live/evaluation.json', 'phase4/mock/evaluation.json'].every(f => existsSync(`${reportsBase}/${f}`));
+
+describe('Phase 5: Data Integrity', { skip: hasReports ? false : 'chưa có file báo cáo trong reports/' }, () => {
 
   it('Phase 4 live data has correct mode label', async () => {
     const { join } = await import('node:path');

@@ -220,6 +220,18 @@ try {
       const attempt = await prisma.paymentAttempt.findUnique({ where: { merchantReference } });
       assert.equal(attempt.status, 'PAID', 'must stay PAID — a late failure report is not trusted over a confirmed success');
     });
+
+    await checkAsync('Two tabs: the old attempt failing must not block the newer attempt from paying', async () => {
+      const order = await makeVnpayOrder(95000);
+      const first = await createVnpayPaymentUrl(order.id, userId, '203.0.113.5');
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const second = await createVnpayPaymentUrl(order.id, userId, '203.0.113.5');
+      await handleVnpayIpn(signedCallback(first.merchantReference, 95000, { responseCode: '51', transactionStatus: '02' }));
+      const result = await handleVnpayIpn(signedCallback(second.merchantReference, 95000, { transactionNo: '95959595' }));
+      assert.equal(result.rspCode, '00');
+      const payment = await prisma.payment.findUnique({ where: { orderId: order.id } });
+      assert.equal(payment.status, 'PAID');
+    });
   }
 
   console.log('\n[handleVnpayReturn — Return URL never marks PAID itself; reports the REAL current status]');

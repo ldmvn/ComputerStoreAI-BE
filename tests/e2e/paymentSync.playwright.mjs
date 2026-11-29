@@ -175,51 +175,25 @@ try {
     const paymentAtCreate = await prisma.payment.findUnique({ where: { orderId: order4.id } });
     check('COD order creates a Payment row (method=COD, status=PENDING)', paymentAtCreate?.method === 'COD' && paymentAtCreate?.status === 'PENDING');
 
-    await advanceOrder(adminToken, order4.id, 'CONFIRMED');
-    await advanceOrder(adminToken, order4.id, 'SHIPPING');
-    await advanceOrder(adminToken, order4.id, 'DELIVERED');
-    const afterDelivered = await prisma.payment.findUnique({ where: { orderId: order4.id } });
-    check('[#5] COD order DELIVERED but Payment is STILL PENDING — delivery never auto-confirms COD cash collection', afterDelivered?.status === 'PENDING', `status=${afterDelivered?.status}`);
+    // New rule: delivering a COD order records the cash as collected.
+    const autoOrder = await createOrder(customerToken, addressId, await getFreshProduct(), 'COD');
+    for (const next of ['CONFIRMED', 'SHIPPING', 'DELIVERED']) await advanceOrder(adminToken, autoOrder.id, next);
+    const autoPaid = await prisma.payment.findUnique({ where: { orderId: autoOrder.id } });
+    check('[#5] Delivering a COD order marks its Payment PAID', autoPaid?.status === 'PAID', `status=${autoPaid?.status}`);
+    await cleanupOrder(autoOrder.id, customerId);
 
-    // The confirm button must actually be reachable from the UI — drive it
-    // through a real browser click, not just the API, since this is a
-    // brand-new action this fix adds.
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addCookies([{ name: 'accessToken', value: adminToken, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Strict' }]);
-    const page = await context.newPage();
-    await page.goto(`${FRONTEND}/admin/orders`, { waitUntil: 'networkidle' });
-    const row = page.locator('tr').filter({ hasText: `#${order4.id}` }).first();
-    await shot(page, '30-admin-orders-cod-confirm-button');
+    // Legacy data: DELIVERED before that rule existed, still unconfirmed.
+    await prisma.order.update({ where: { id: order4.id }, data: { status: 'DELIVERED', confirmedAt: new Date(), shippedAt: new Date(), deliveredAt: new Date() } });
 
-    // The confirm action now lives directly in the Thao tác column of the
-    // main row — no need to expand the row anymore.
-    const codConfirmBtn = row.getByRole('button', { name: 'Đã thu COD' });
-    const codConfirmVisible = await codConfirmBtn.isVisible().catch(() => false);
-    check('[#6] "Đã thu COD" button is visible in the Thao tác column for a PENDING COD payment', codConfirmVisible);
-    if (codConfirmVisible) {
-      await codConfirmBtn.click();
-      await page.waitForTimeout(400);
-      const dialogConfirm = page.getByRole('button', { name: 'Xác nhận đã thu tiền' });
-      check('Confirmation Dialog shows the dedicated "Xác nhận đã thu tiền" button', await dialogConfirm.isVisible().catch(() => false));
-      const dialogText = await page.getByRole('alertdialog').innerText().catch(() => '');
-      check('Dialog shows the order id, method and amount before confirming', dialogText.includes(`#${order4.id}`) && dialogText.includes('COD'));
-      await dialogConfirm.click();
-      await page.waitForTimeout(1000);
-      await shot(page, '31-admin-orders-cod-confirmed');
-
-      const freshPayment = await prisma.payment.findUnique({ where: { orderId: order4.id } });
-      check('[#6] Confirming COD sets Payment.status to PAID in the real DB', freshPayment?.status === 'PAID', `status=${freshPayment?.status}`);
-      const freshOrder = await prisma.order.findUnique({ where: { id: order4.id } });
-      check('Order Status is unaffected (still DELIVERED)', freshOrder?.status === 'DELIVERED', `status=${freshOrder?.status}`);
-
-      // No manual reload — the row's own `load()` after confirm must refresh the badge in place.
-      const rowAfter = page.locator('tr').filter({ hasText: `#${order4.id}` }).first();
-      const codConfirmGone = await rowAfter.getByRole('button', { name: 'Đã thu COD' }).isVisible().catch(() => false);
-      check('"Đã thu COD" button disappears once PAID, without a manual page reload', !codConfirmGone);
-      const rowTextAfter = await rowAfter.innerText().catch(() => '');
-      check('Payment badge in the table updates to "Đã thanh toán" without a manual reload', rowTextAfter.includes('Đã thanh toán'));
-    }
-    await context.close();
+    // The admin table no longer has a manual "collected" button (delivery records it);
+    // the API remains for orders delivered before that rule.
+    const res = await fetch(`${BACKEND}/api/admin/payments/orders/${order4.id}/confirm-cod`, { method: 'POST', headers: { Authorization: `Bearer ${adminToken}` } });
+    const body = await res.json();
+    check('[#6] Confirming COD for a legacy delivered order → outcome "paid"', body.data?.outcome === 'paid', JSON.stringify(body.data));
+    const freshPayment = await prisma.payment.findUnique({ where: { orderId: order4.id } });
+    check('[#6] Confirming COD sets Payment.status to PAID in the real DB', freshPayment?.status === 'PAID', `status=${freshPayment?.status}`);
+    const freshOrder = await prisma.order.findUnique({ where: { id: order4.id } });
+    check('Order Status is unaffected (still DELIVERED)', freshOrder?.status === 'DELIVERED', `status=${freshOrder?.status}`);
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -264,9 +238,7 @@ try {
     // the real PENDING payment status — this is exactly the bug that used
     // to read `order.status === 'DELIVERED' ? 'Đã thanh toán' : ...`.
     let order6 = await createOrder(customerToken, addressId, await getFreshProduct(), 'COD');
-    await advanceOrder(adminToken, order6.id, 'CONFIRMED');
-    await advanceOrder(adminToken, order6.id, 'SHIPPING');
-    await advanceOrder(adminToken, order6.id, 'DELIVERED');
+    await prisma.order.update({ where: { id: order6.id }, data: { status: 'DELIVERED', confirmedAt: new Date(), shippedAt: new Date(), deliveredAt: new Date() } });
     await page.goto(`${FRONTEND}/customer/profile/orders/${order6.id}`, { waitUntil: 'networkidle' });
     await shot(page, '33-customer-order-detail-cod-delivered-unpaid');
     const bodyText = await page.locator('body').innerText();

@@ -20,6 +20,12 @@ const marker = `e2e-domain-${randomUUID().slice(0, 8)}`;
 
 let failures = 0;
 const results = [];
+// Bấm "Đặt hàng" rồi xác nhận trong hộp "Xác nhận đặt hàng".
+async function placeOrder(page) {
+  await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+  await page.getByRole('button', { name: /Xác nhận đặt hàng ·/ }).click({ timeout: 8000 });
+}
+
 function check(label, pass, detail = '') {
   results.push({ label, pass, detail });
   console.log(`  ${pass ? 'PASS' : 'FAIL'} — ${label}${detail ? `\n        ${detail}` : ''}`);
@@ -206,7 +212,7 @@ try {
     const codButton = page.locator('button').filter({ hasText: 'Thanh toán khi nhận hàng' });
     if (await codButton.first().isVisible().catch(() => false)) await codButton.first().click();
     const t0 = new Date().toISOString();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
 
     // Poll instead of a fixed sleep — same higher-latency reasoning as login above.
     let createdOrder = null;

@@ -32,6 +32,12 @@ const SCREENSHOT_DIR = 'C:/Users/ldm/AppData/Local/Temp/claude/f--ComputerStoreA
 const marker = `e2e-vnpay-${randomUUID().slice(0, 8)}`;
 const HASH_SECRET = process.env.VNPAY_HASH_SECRET;
 
+// Bấm "Đặt hàng" rồi xác nhận trong hộp "Xác nhận đặt hàng".
+async function placeOrder(page) {
+  await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+  await page.getByRole('button', { name: /Xác nhận đặt hàng ·/ }).click({ timeout: 8000 });
+}
+
 function accessTokenCookie(value) {
   return { name: 'accessToken', value, domain: COOKIE_DOMAIN, path: '/', httpOnly: true, secure: COOKIE_SECURE, sameSite: 'Strict' };
 }
@@ -119,7 +125,7 @@ try {
     await vnpayButton.first().click();
     await shot(page, '50-checkout-vnpay-selected');
 
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     // Real full-page navigation to VNPAY's sandbox — wait for the URL to change host.
     await page.waitForURL(/vnpayment\.vn/, { timeout: 15000 }).catch(() => {});
     await shot(page, '51-redirected-to-vnpay-sandbox');
@@ -233,20 +239,22 @@ try {
     await fetch(`${BACKEND}/api/payments/vnpay/ipn${queryStringFrom(signedCallback(ref3, order3.subtotal))}`);
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([{ name: 'accessToken', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Strict' }]);
     const page = await context.newPage();
     const returnQuery = queryStringFrom(signedCallback(ref3, order3.subtotal));
     await page.goto(`${FRONTEND}/payment/vnpay/return${returnQuery}`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(1500);
+    await page.waitForURL(`**/customer/profile/orders/${order3.id}`, { timeout: 15000 }).catch(() => {});
+    await page.getByText('Đã thanh toán').first().waitFor({ timeout: 10000 }).catch(() => {});
     await shot(page, '54-vnpay-return-page-paid');
-    check('[A4] Return page shows "Thanh toán thành công" once the real IPN has settled', await page.getByText('Thanh toán thành công').first().isVisible().catch(() => false));
-    check('[A4] Return page shows a link to the real Order Detail', await page.getByRole('button', { name: 'Xem chi tiết đơn hàng' }).isVisible().catch(() => false));
+    check('[A4] Return page forwards to the real Order Detail', new URL(page.url()).pathname === `/customer/profile/orders/${order3.id}`, page.url());
+    check('[A4] Order Detail shows "Đã thanh toán" once the real IPN has settled', await page.getByText('Đã thanh toán').first().isVisible().catch(() => false));
 
-    // Tampered signature on the Return page itself.
+    // Tampered signature: must not be trusted, so no specific order is opened.
     const tampered = signedCallback(ref3, order3.subtotal);
     tampered.vnp_SecureHash = '0'.repeat(128);
     await page.goto(`${FRONTEND}/payment/vnpay/return${queryStringFrom(tampered)}`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(500);
-    check('[A4] Return page flags an invalid/tampered signature instead of trusting it', await page.getByText('Không xác minh được giao dịch').first().isVisible().catch(() => false));
+    await page.waitForURL('**/customer/profile/orders', { timeout: 15000 }).catch(() => {});
+    check('[A4] Return page does not trust a tampered signature', new URL(page.url()).pathname === '/customer/profile/orders', page.url());
     await shot(page, '55-vnpay-return-page-invalid');
     await context.close();
 
@@ -274,7 +282,7 @@ try {
     await page.goto(`${FRONTEND}/customer/checkout`, { waitUntil: 'networkidle' });
     await page.locator('button').filter({ hasText: marker }).first().click().catch(() => {});
     await page.locator('button').filter({ hasText: 'Thanh toán qua VNPAY' }).first().click();
-    await page.locator('button').filter({ hasText: 'Đặt hàng ·' }).click();
+    await placeOrder(page);
     await page.waitForURL(/vnpayment\.vn/, { timeout: 15000 }).catch(() => {});
 
     let sandboxOrder = null;

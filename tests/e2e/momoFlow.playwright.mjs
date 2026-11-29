@@ -43,9 +43,9 @@ async function run() {
   const page = await context.newPage();
   await page.goto(`${FRONTEND}/customer/profile/orders/${orderId}`, { waitUntil: 'networkidle', timeout: 30000 });
 
-  const payBtn = page.getByRole('button', { name: /Thanh toán.*MoMo/i });
+  const payBtn = page.getByRole('button', { name: /^Thanh toán (ngay|lại)$/ });
   await payBtn.waitFor({ timeout: 10000 });
-  check('"Thanh toán qua MoMo" button present on MOMO order', true);
+  check('Pay button present on MOMO order', true);
 
   // Clicking triggers createMomoPayment → real MoMo create → window.location to payUrl.
   await Promise.all([

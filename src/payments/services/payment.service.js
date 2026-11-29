@@ -528,7 +528,6 @@ export async function handleVnpayIpn(query) {
     return { rspCode: '02', message: 'Order already confirmed' };
   }
   await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: failureStatus, responsePayload: query, errorMessage: `VNPAY vnp_ResponseCode=${responseCode}` } });
-  await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: failureStatus } });
   return { rspCode: '00', message: 'Confirm Success' };
 }
 
@@ -574,7 +573,6 @@ export async function handleVnpayReturn(query) {
       const failureStatus = classifyVnpayFailure(responseCode);
       if (attempt.status !== failureStatus && isValidTransition(attempt.status, failureStatus)) {
         await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: failureStatus, responsePayload: query, errorMessage: `VNPAY return vnp_ResponseCode=${responseCode}` } }).catch(() => {});
-        await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: failureStatus } }).catch(() => {});
       }
     }
   }
@@ -675,9 +673,8 @@ export async function reconcileVnpayPayment(merchantReference) {
   // Payment stays open so the customer can retry). Never marks PAID.
   if (attempt.status !== 'FAILED' && isValidTransition(attempt.status, 'FAILED')) {
     await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: 'FAILED', responsePayload: res, errorMessage: `VNPAY querydr vnp_TransactionStatus=${txStatus}` } }).catch(() => {});
-    await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: 'FAILED' } }).catch(() => {});
   }
-  return { reconciled: true, outcome: 'FAILED', paymentStatus: 'FAILED', attemptStatus: 'FAILED' };
+  return { reconciled: true, outcome: 'FAILED', paymentStatus: attempt.payment.status, attemptStatus: 'FAILED' };
 }
 
 // ── MoMo (Sandbox v2 — /v2/gateway/api/create) ───────────────────────────────
@@ -842,7 +839,6 @@ export async function handleMomoIpn(body) {
   if (attempt.status === failureStatus) return { httpStatus: 204, outcome: 'duplicate_failure' };
   if (!isValidTransition(attempt.status, failureStatus)) return { httpStatus: 204, outcome: 'already_terminal' };
   await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: failureStatus, responsePayload: body, errorMessage: `MOMO resultCode=${body.resultCode}: ${body.message || ''}`.slice(0, 500) } });
-  await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: failureStatus } });
   return { httpStatus: 204, outcome: failureStatus };
 }
 
@@ -881,7 +877,6 @@ export async function handleMomoReturn(query) {
       const failureStatus = classifyMomoFailure(resultCode);
       if (attempt.status !== failureStatus && isValidTransition(attempt.status, failureStatus)) {
         await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: failureStatus, responsePayload: query, errorMessage: `MoMo return resultCode=${resultCode}` } }).catch(() => {});
-        await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: failureStatus } }).catch(() => {});
       }
     }
   }
@@ -970,9 +965,8 @@ export async function reconcileMomoPayment(merchantReference) {
   const failureStatus = classifyMomoFailure(res.resultCode);
   if (attempt.status !== failureStatus && isValidTransition(attempt.status, failureStatus)) {
     await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: { status: failureStatus, responsePayload: res, errorMessage: `MoMo query resultCode=${res.resultCode}: ${res.message || ''}`.slice(0, 500) } }).catch(() => {});
-    await prisma.payment.updateMany({ where: { id: attempt.paymentId, status: { in: ['PENDING', 'PROCESSING'] } }, data: { status: failureStatus } }).catch(() => {});
   }
-  return { reconciled: true, outcome: failureStatus, paymentStatus: failureStatus, attemptStatus: failureStatus };
+  return { reconciled: true, outcome: failureStatus, paymentStatus: attempt.payment.status, attemptStatus: failureStatus };
 }
 
 /**
