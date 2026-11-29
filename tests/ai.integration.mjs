@@ -1,3 +1,4 @@
+// Requires the target server to run with AI_ENABLED=false.
 // Controlled integration test for the AI Foundation — exercises the real
 // HTTP routes and the real tool adapters against the live dev database
 // (read-only: no product/order/compatibility data is created or mutated).
@@ -65,7 +66,7 @@ try {
     check('at least one active product exists to search against', () => assert.ok(anyProduct, 'seed/catalog data expected in dev DB'));
 
     if (anyProduct) {
-      const result = await searchProducts({ search: anyProduct.name.slice(0, 6), limit: 5 });
+      const result = await searchProducts({ search: anyProduct.name, limit: 10 }); // a short prefix matches too many products to guarantee this one
       check('searchProducts finds the real product by partial name', () => assert.ok(result.items.some(p => p.id === anyProduct.id)));
       check('searchProducts never returns more than the requested limit', () => assert.ok(result.items.length <= 5));
 

@@ -25,7 +25,8 @@ export class ConversationMemory {
 }
 export const conversationMemory = new ConversationMemory();
 
-const MAX_MSG_LENGTH = 300;
+// Long enough to keep a whole recommendation list for follow-ups ("the cheapest of those"); only 4 turns are kept.
+const MAX_MSG_LENGTH = 2500;
 
 export function buildConversationHistory(turns) {
   const history = [];

@@ -139,7 +139,7 @@ test('sendChatMessage captures tool execution errors and passes them to model', 
     { content: 'Bạn cần đăng nhập để xem đơn hàng.', toolCalls: undefined },
   ]);
   setProvider(provider);
-  const result = await sendChatMessage({ message: 'Xem đơn hàng', conversationId: null }, { userId: null });
+  const result = await sendChatMessage({ message: 'Giúp mình kiểm tra việc này với', conversationId: null }, { userId: null });
   assert.equal(result.toolCalls.length, 1);
   assert.ok(result.toolCalls[0].result.error);
   assert.match(result.toolCalls[0].result.error, /đăng nhập/);

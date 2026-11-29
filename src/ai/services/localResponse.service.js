@@ -1,4 +1,5 @@
 import { searchProducts } from '../tools/productSearch.tool.js';
+import { identifiers, normalize } from '../rag/retrieval/text.js';
 import { lookupMyOrders } from '../tools/orderLookup.tool.js';
 
 function formatPrice(n) {
@@ -28,8 +29,9 @@ function expandAliases(text) {
 
 const NOISE_WORDS = /(?:^|\s)(shop|cửa hàng|cua hang|chọn hộ|chon ho|tìm hộ|tim ho|gợi ý|goi y|tư vấn|tu van|cho tớ|cho toi|hộ tớ|ho to|giúp tớ|giup to|loại nào|loai nao|con nào|con nao|cái nào|cai nao|rẻ nhất|re nhat|đắt nhất|dat nhat|tốt nhất|tot nhat|mạnh nhất|manh nhat|nào rẻ|nao re|giá|gia|bao nhiêu|bao nhieu|còn hàng|con hang|hết hàng|het hang|tồn kho|ton kho|mua|đặt hàng|dat hang|thanh|miếng|mieng|tấm|cây|của tớ|cua to|cho mình|cho minh|ơi|à|nhé|nhe|ạ|đi|di|xem|trong mấy|trong may|tớ|toi|mình|minh|không|khong|con|cái|cai|bus|loại|loai|tầm|tam|khoảng|khoang|dưới|duoi|trên|tren)(?=\s|$)/gi;
 
-function cleanSearchTerm(text) {
-  let cleaned = text;
+export function cleanSearchTerm(text) {
+  // Punctuation would stick to words ("12400F,") and break both the noise filter and the search. Keep decimals such as 3.5.
+  let cleaned = String(text).replace(/[?!,;:"“”()…]+|\.(?!\d)/g, ' ');
   for (let i = 0; i < 2; i++) cleaned = cleaned.replace(NOISE_WORDS, ' ');
   return cleaned.replace(/\s+/g, ' ').trim();
 }
@@ -49,12 +51,41 @@ function extractCategory(cleaned) {
   return null;
 }
 
+// Model numbers named by the customer. A memory standard (DDR4) describes a family, not one model.
+export function requestedModels(text) {
+  return identifiers(expandAliases(text)).filter(id => !/^ddr[345]$/.test(id));
+}
+
+// Only products whose name carries every requested model; "RTX 4060" must not match "RTX 4060 Ti".
+async function findByModel(cleaned, models, category) {
+  const expanded = expandAliases(cleaned);
+  const phrase = expanded.replace(/(?<![\p{L}\p{N}])(cpu|card đồ họa|card màn hình|card|vga|gpu|mainboard|main|ram|ssd|nguồn|psu)(?![\p{L}\p{N}])/giu, ' ').replace(/\s+/g, ' ').trim();
+  // "i5 12400f" is written "i5-12400F" in the catalogue, so the longest numbered word is the fallback term.
+  const numbered = (cleaned.match(/[a-z0-9-]*\d{3,}[a-z0-9-]*/gi) || []).sort((a, b) => b.length - a.length)[0];
+  const terms = [...new Set([phrase, numbered].filter(Boolean))];
+  for (const slug of category ? [category, null] : [null]) {
+    for (const search of terms) {
+      const data = await searchProducts({ search, ...(slug ? { category: slug } : {}), limit: 10 });
+      const items = data.items.filter(p => { const ids = identifiers(p.name); return models.every(id => ids.includes(id)); });
+      if (items.length) return { ...data, items: items.sort((a, b) => a.price - b.price), total: items.length };
+    }
+  }
+  return null;
+}
+
 async function handlePriceLookup(message) {
   const cleaned = cleanSearchTerm(message);
   if (!cleaned) return null;
 
   const category = extractCategory(expandAliases(cleaned));
   const expanded = expandAliases(cleaned);
+
+  const models = requestedModels(cleaned);
+  if (models.length) {
+    const found = await findByModel(cleaned, models, category);
+    // Nothing carries that model: let the AI explain and suggest, rather than list unrelated products.
+    return found ? priceReply(found, false, found.total) : null;
+  }
 
   const searches = [
     { search: cleaned, limit: 8 },
@@ -89,6 +120,10 @@ async function handlePriceLookup(message) {
 
   if (!data?.items.length) return null;
 
+  return priceReply(data, specFiltered, totalBeforeFilter);
+}
+
+function priceReply(data, specFiltered, totalBeforeFilter) {
   const lines = data.items.map((p, i) => {
     const discount = p.originalPrice && p.originalPrice > p.price
       ? ` ~~${formatPrice(p.originalPrice)}~~` : '';
@@ -104,6 +139,12 @@ async function handlePriceLookup(message) {
   reply += '\n\nBạn muốn xem chi tiết hoặc so sánh sản phẩm nào không?';
 
   return { reply, toolCalls: [{ name: 'search_products', result: data }] };
+}
+
+// "đơn hàng số 12", "mã đơn 12", "#12". A number counting time or items ("đơn 2 tuần trước") is not an order id.
+export function extractOrderId(message) {
+  const match = normalize(message).match(/(?:#\s*|\b(?:don hang|ma don hang|ma don|don|order)\s*(?:(?:so|ma)\s*)?(?:la\s*)?[#:]?\s*)(\d{1,9})\b(?!\s*(?:tuan|ngay|thang|nam|gio|trieu|cai|mon|san pham|gan|moi))/);
+  return match ? Number(match[1]) : null;
 }
 
 async function handleOrderLookup(args, userId) {
@@ -141,7 +182,8 @@ export async function tryLocalResponse(intent, message, ctx = {}) {
       return await handlePriceLookup(message);
     }
     if (intent.isLocalOrder) {
-      return await handleOrderLookup({}, ctx.userId);
+      const orderId = extractOrderId(message);
+      return await handleOrderLookup(orderId ? { orderId } : {}, ctx.userId);
     }
   } catch {
     return null;

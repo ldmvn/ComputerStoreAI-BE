@@ -3,7 +3,7 @@ import { isChatConfigured, aiConfig } from '../config/ai.config.js';
 import { UnavailableProvider, providerUnavailableError } from '../providers/aiProvider.interface.js';
 import { queryRag, isRagReady, getIndexedProducts } from '../rag/rag.service.js';
 import { detectIntent } from '../rag/routing/queryRouter.js';
-import { conversationMemory, buildConversationHistory, truncateForMemory, extractTurnEntities } from '../rag/routing/conversationContext.js';
+import { conversationMemory, buildConversationHistory, truncateForMemory, extractTurnEntities, rewriteQuery } from '../rag/routing/conversationContext.js';
 import { validateCitations, estimateTokens } from '../rag/context/contextBuilder.js';
 import { tryLocalResponse } from './localResponse.service.js';
 import { productSearchToolDefinition, searchProducts } from '../tools/productSearch.tool.js';
@@ -74,8 +74,10 @@ return async function send(input, ctx = { userId: null }) {
     const viewedIds = currentProduct ? identifiers(currentProduct.name) : [];
     const namesOther = named.some(id => !viewedIds.includes(id));
     const scopeToProduct = currentProduct && intent.complexity !== 'policy' && !namesOther;
+    // A follow-up ("nó tiêu thụ bao nhiêu watt?") must search with the product named earlier.
+    const followUp = scopeToProduct ? null : rewriteQuery(input.message, turns);
     ragContext = await retrieve({
-      query: input.message,
+      query: followUp?.rewritten ? followUp.query : input.message,
       topK: intent.complexity === 'comparison' ? 8 : 5,
       complexity: intent.complexity,
       ...(scopeToProduct ? { filter: { productId: [currentProduct.id] } } : {}),
