@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { prisma } from '../src/config/prisma.js';
 import { createAccessToken } from '../src/services/token.service.js';
+import { AUTO_SIDE_ORDER } from '../src/validators/banner.validator.js';
 
 const base = process.env.BANNER_TEST_API || `http://localhost:${process.env.PORT || 5000}/api`;
 const marker = `banner-test-${randomUUID()}`;
@@ -125,7 +126,7 @@ try {
   console.log('PASS API: persisted CRUD, media serving/replacement/cleanup, active filtering, ordering, atomic reorder');
 
   assert.equal((await request('/admin/banners', { method: 'POST', body: form({ position: 'AUTO' }) })).status, 400, 'MAIN cannot use AUTO');
-  const autoOrder = ['BOTTOM_LEFT', 'BOTTOM_RIGHT', 'SIDE_RIGHT_TOP', 'SIDE_RIGHT_MIDDLE', 'SIDE_RIGHT_BOTTOM', 'SIDE_LEFT'];
+  const autoOrder = AUTO_SIDE_ORDER;
   const beforeAuto = await prisma.banner.findMany({ where: { group: 'SIDE', isActive: true }, select: { id: true, position: true } });
   const available = autoOrder.filter(position => !beforeAuto.some(item => item.position === position));
   const automatic = [];
@@ -142,7 +143,7 @@ try {
     assert.equal(edit.data.banner.position, original.position, 'AUTO edit keeps its available current slot');
   }
   const fullState = await prisma.banner.findMany({ where: { group: 'SIDE', isActive: true }, select: { id: true, position: true }, orderBy: { id: 'asc' } });
-  assert.equal(new Set(fullState.map(item => item.position)).size, 6);
+  assert.equal(new Set(fullState.map(item => item.position)).size, AUTO_SIDE_ORDER.length);
   assert.equal((await request('/admin/banners', { method: 'POST', body: form({ group: 'SIDE', position: 'AUTO' }) })).status, 409);
   assert.deepEqual(await prisma.banner.findMany({ where: { group: 'SIDE', isActive: true }, select: { id: true, position: true }, orderBy: { id: 'asc' } }), fullState, 'Full AUTO must not deactivate existing media');
   for (const existing of beforeAuto) assert.ok(fullState.some(item => item.id === existing.id));

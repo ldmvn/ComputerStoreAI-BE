@@ -315,6 +315,7 @@ try {
     const wrongExt = await request('/admin/settings/widget-media/zalo', { method: 'POST', token: adminToken, isForm: true, body: await uploadForm(buf, 'logo.exe', 'image/png') });
     check('disallowed extension is rejected (400)', () => assert.equal(wrongExt.status, 400));
 
+    const beforeUpload = (await request('/content/store-info')).data.data;
     const zaloUpload = await request('/admin/settings/widget-media/zalo', { method: 'POST', token: adminToken, isForm: true, body: await uploadForm(buf, 'logo.png', 'image/png') });
     check('valid PNG upload for Zalo succeeds (200) and returns a URL', () => { assert.equal(zaloUpload.status, 200); assert.ok(zaloUpload.data.data.url); });
     const zaloFileKey1 = zaloUpload.data.data.url.split('/').pop();
@@ -322,9 +323,9 @@ try {
     const afterZaloUpload = await request('/content/store-info');
     check('only widget.zalo.logoUrl changed — Messenger/Telegram/AI logos untouched', () => {
       assert.equal(afterZaloUpload.data.data['widget.zalo.logoUrl'], zaloUpload.data.data.url.replace(/^https?:\/\/[^/]+/, ''));
-      assert.ok(!afterZaloUpload.data.data['widget.messenger.logoUrl']);
-      assert.ok(!afterZaloUpload.data.data['widget.telegram.logoUrl']);
-      assert.ok(!afterZaloUpload.data.data['widget.ai.avatarUrl']);
+      assert.equal(afterZaloUpload.data.data['widget.messenger.logoUrl'], beforeUpload['widget.messenger.logoUrl']);
+      assert.equal(afterZaloUpload.data.data['widget.telegram.logoUrl'], beforeUpload['widget.telegram.logoUrl']);
+      assert.equal(afterZaloUpload.data.data['widget.ai.avatarUrl'], beforeUpload['widget.ai.avatarUrl']);
     });
 
     const jpg = await (async () => { const p = path.join(tmpDir, 'zalo2.jpg'); await sharp({ create: { width: 48, height: 48, channels: 3, background: { r: 10, g: 10, b: 200 } } }).jpeg().toFile(p); return fs.readFile(p); })();

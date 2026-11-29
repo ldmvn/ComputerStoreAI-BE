@@ -52,6 +52,7 @@ try {
     type: 'NUMBER',
     unit: 'GB',
     sortOrder: 10,
+    isHidden: false,
     valueIds: [],
     values: ['64'],
   }, 'Standard attribute source includes the configured numeric unit');
