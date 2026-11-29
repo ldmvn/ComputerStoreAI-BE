@@ -1,0 +1,95 @@
+# Chạy trọn bộ DUCMANH PC. Cần hai thư mục nằm cạnh nhau: ComputerStoreAI-BE và ComputerStoreAI-FE.
+name: ducmanhpc
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    # Dữ liệu xuất từ MySQL trên Windows có tên bảng viết thường: phải bật tùy chọn này
+    # NGAY TỪ LẦN KHỞI TẠO ĐẦU TIÊN, nếu không backend sẽ không tìm thấy bảng.
+    command: ["--lower-case-table-names=1", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: ducmanhpc
+      MYSQL_USER: ducmanh
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Thiếu DB_PASSWORD trong deploy/.env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Thiếu DB_ROOT_PASSWORD trong deploy/.env}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    # Không mở cổng MySQL ra ngoài: chỉ các container trong mạng nội bộ truy cập được.
+
+  backend:
+    build: ..
+    image: ducmanhpc-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # Các giá trị ở đây được ưu tiên hơn file .env của backend.
+      NODE_ENV: production
+      PORT: "5000"
+      DATABASE_URL: mysql://ducmanh:${DB_PASSWORD}@mysql:3306/ducmanhpc
+      TRUST_PROXY: "1"
+      FRONTEND_URL: ${PUBLIC_URL:?Thiếu PUBLIC_URL trong deploy/.env}
+      CORS_ORIGIN: ${PUBLIC_URL}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      # Khóa bí mật không nằm trong image; chỉ gắn vào lúc chạy, chỉ đọc.
+      - ${BACKEND_ENV_FILE:-../.env}:/app/.env:ro
+      - uploads:/app/uploads
+      - rag_data:/app/data/rag
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ../../ComputerStoreAI-FE
+      args:
+        NEXT_PUBLIC_SITE_URL: ${PUBLIC_URL}
+    image: ducmanhpc-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on: [frontend, backend]
+    environment:
+      DOMAIN: ${DOMAIN:?Thiếu DOMAIN trong deploy/.env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      # Nginx tự thay ${DOMAIN} trong file mẫu khi khởi động.
+      - ./nginx/${NGINX_MODE:-http}.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - letsencrypt:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot:ro
+
+  # Chỉ chạy khi gọi tới (docker compose run --rm certbot ...), để cấp và gia hạn chứng chỉ HTTPS.
+  certbot:
+    image: certbot/certbot
+    profiles: [certbot]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+
+volumes:
+  mysql_data:
+  uploads:
+  rag_data:
+  letsencrypt:
+  certbot_www:

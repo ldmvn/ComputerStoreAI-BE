@@ -1,0 +1,14 @@
+# Chỉ HTTP: dùng khi chạy thử trên máy, và trên VPS trước khi có chứng chỉ HTTPS.
+server {
+    listen 80;
+    server_name ${DOMAIN};
+    server_tokens off;
+
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript image/svg+xml;
+
+    # Certbot đặt file xác minh tên miền vào đây.
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+
+    include /etc/nginx/snippets/app.conf;
+}

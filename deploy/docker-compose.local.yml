@@ -1,0 +1,22 @@
+# Chỉ dùng khi chạy thử trên máy cá nhân: chặn mọi dịch vụ thật để không gửi nhầm, không tốn tiền.
+services:
+  backend:
+    environment:
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: "1"
+      SMTP_USER: local@example.test
+      SMTP_PASS: x
+      SMTP_FROM: local@example.test
+      GMAIL_CLIENT_ID: x
+      GMAIL_CLIENT_SECRET: x
+      TELEGRAM_BOT_TOKEN: ""
+      TELEGRAM_CHAT_ID: ""
+      AI_ENABLED: "false"
+      RAG_ENABLED: "false"
+      GEMINI_API_KEY: invalid
+      ANTHROPIC_API_KEY: invalid
+      OPENROUTER_API_KEY: invalid
+      DEEPSEEK_API_KEY: invalid
+      STORAGE_DRIVER: local
+      R2_ACCESS_KEY_ID: invalid
+      R2_SECRET_ACCESS_KEY: invalid
