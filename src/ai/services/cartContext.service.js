@@ -35,5 +35,7 @@ export function cartPrompt(cart) {
   const units = cart.reduce((sum, item) => sum + item.quantity, 0);
   return head + `${cart.length} loại sản phẩm, tổng ${units} món, tạm tính ${total.toLocaleString('vi-VN')}đ (cửa hàng miễn phí vận chuyển; chưa trừ mã giảm giá, mã được áp dụng ở bước thanh toán).\n` +
     lines.join('\n') +
-    '\nKhi khách hỏi về giỏ hàng (số sản phẩm, tổng tiền, trong giỏ có gì, kiểm tra tương thích linh kiện trong giỏ) thì dùng danh sách này để trả lời; không nói là không truy cập được giỏ hàng.';
+    '\nKhi khách hỏi về giỏ hàng (số sản phẩm, tổng tiền, trong giỏ có gì, kiểm tra tương thích linh kiện trong giỏ) thì dùng danh sách này để trả lời; không nói là không truy cập được giỏ hàng.' +
+    // Giỏ hàng không phải thứ khách "vừa nói tới": không được lấy nó làm đối tượng của "con đó".
+    '\nMón trong giỏ KHÔNG phải là sản phẩm đang được nói tới. Nếu khách dùng "con đó", "cái đó", "con này", "nó" mà cuộc trò chuyện chưa nêu sản phẩm cụ thể nào, khách không nhắc tới giỏ hàng và không đang xem trang sản phẩm nào, thì KHÔNG gọi tool, KHÔNG trả lời giá/tồn kho; chỉ hỏi lại khách muốn hỏi sản phẩm nào (được phép gợi ý tên món trong giỏ dưới dạng câu hỏi).';
 }
