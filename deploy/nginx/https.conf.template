@@ -1,4 +1,20 @@
 # HTTPS: chuyển sang file này (NGINX_MODE=https) SAU KHI Certbot đã cấp chứng chỉ.
+
+# Mọi tên miền khác (kể cả tên miền của người khác lỡ trỏ về IP này) bị từ chối, không được phục vụ web.
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    return 444;
+}
+
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name _;
+    ssl_reject_handshake on;
+}
+
 server {
     listen 80;
     server_name ${DOMAIN} www.${DOMAIN};
